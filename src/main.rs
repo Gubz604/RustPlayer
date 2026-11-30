@@ -1,6 +1,8 @@
 use std::process::ExitCode;
 use std::path::{Path, PathBuf};
 
+use gstreamer as gst;
+
 fn main() -> ExitCode {
     let mut args = std::env::args_os();
     
@@ -25,6 +27,13 @@ fn main() -> ExitCode {
         eprintln!("{err}");
         return ExitCode::FAILURE
     }
+
+    if let Err(err) = gst::init() {
+        eprintln!("Could not initialize GStreamer: {err}");
+        return ExitCode::FAILURE
+    }
+
+    println!("GStreamer initialized successfully");
 
     println!("Selected file: {}", path.display());
     ExitCode::SUCCESS
