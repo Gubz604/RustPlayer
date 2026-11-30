@@ -55,6 +55,15 @@ impl Player {
         Ok(())
     }
 
+    pub(crate) fn pause(&self) -> Result<(), String> {
+        self.pipeline
+            .set_state(gst::State::Paused)
+            .map(|_| ())
+            .map_err(|err| format!("Could not pause playback: {err}"))?;
+
+        Ok(())
+    }
+
     pub(crate) fn wait_until_finished(&self) -> Result<(), String> {
         let bus = self.pipeline.bus().ok_or_else(|| "Player has no messag bus".to_owned())?;
 
