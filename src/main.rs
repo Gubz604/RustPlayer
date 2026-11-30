@@ -6,7 +6,7 @@ use gstreamer as gst;
 
 mod player;
 
-use crate::player::play_media;
+use crate::player::Player;
 
 fn main() -> ExitCode {
     let mut args = std::env::args_os();
@@ -39,9 +39,17 @@ fn main() -> ExitCode {
     }
     println!("GStreamer initialized successfully");
 
+    let player = match Player::new(&path) {
+        Ok(player) => player,
+        Err(error) => {
+            eprintln!("Error creating player: {error}");
+            return ExitCode::FAILURE
+        }
+    };
+
     println!("Selected file: {}", path.display());
 
-    if let Err(err) = play_media(&path) {
+    if let Err(err) = player.play_media() {
         eprintln!("{err}");
         return ExitCode::FAILURE
     }

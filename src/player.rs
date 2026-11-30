@@ -1,53 +1,73 @@
-use std::path::Path;
+use std::{path::Path};
 
 use gstreamer as gst;
 use gst::prelude::*;
 
-pub(crate) fn play_media(path: &Path) -> Result<(), String> {
-    let absolute_path = std::path::absolute(path)
-        .map_err(|err| format!("Could not resolve file path: {err}"))?;
+pub(crate) struct Player {
+    pipeline: gst::Element,
+}
 
-    let uri = gst::glib::filename_to_uri(&absolute_path, None)
-        .map_err(|err| format!("Could not create file URI: {err}"))?;
+impl Player {
+    pub(crate) fn new(path: &Path) -> Result<Self, String> {
+        let absolute_path = std::path::absolute(path)
+            .map_err(|err| format!("Could not resolve file path: {err}"))?;
 
-    let player = gst::ElementFactory::make("playbin")
-        .property("uri", uri.as_str())
-        .build()
-        .map_err(|err| format!("Could not create playbin: {err}"))?;
+        let uri = gst::glib::filename_to_uri(&absolute_path, None)
+            .map_err(|err| format!("Could not create file URI: {err}"))?;
 
-    let bus = player.bus().ok_or_else(|| "Player has no message bus".to_owned())?;
+        let player = gst::ElementFactory::make("playbin")
+            .property("uri", uri.as_str())
+            .build()
+            .map_err(|err| format!("Could not create playbin: {err}"))?;
 
-    match player.set_state(gst::State::Playing) {
-        Ok(_) => {
-            let mut playback_result: Result<(), String> = Ok(());
-
-            for message in bus.iter_timed(gst::ClockTime::NONE) {
-                match message.view() {
-                    gst::MessageView::Eos(..) => break,
-                    gst::MessageView::Error(error) => {
-                        playback_result = Err(format!(
-                            "Playback failed: {}",
-                            error.error()
-                        ));
-                        break;
-                    },
-                    _ => {}
-                }
-            }
-
-            let cleanup_result = player
-                .set_state(gst::State::Null)
-                .map(|_| ())
-                .map_err(|err| format!("Could not stop playback: {err}"));
-
-            playback_result.and(cleanup_result)?;
-
-        },
-        Err(err) => {
-            let _ = player.set_state(gst::State::Null);
-            return Err(format!("Could not start playback: {err}"));
-        }
+        Ok(Self {
+            pipeline: player,
+        })
     }
 
-    Ok(())
+    pub(crate) fn play_media(&self) -> Result<(), String> {
+        if let Err(error) = self.play() {
+            let _ = self.stop();
+            return Err(error);
+        }
+
+        let playback_result = self.wait_until_finished();
+        let cleanup_result = self.stop();
+
+        playback_result.and(cleanup_result)
+    }
+
+    pub(crate) fn play(&self) -> Result<(), String> {
+        self.pipeline
+            .set_state(gst::State::Playing)
+            .map(|_| ())
+            .map_err(|err| format!("Could not start playback: {err}"))?;
+
+        Ok(())
+    }
+
+    pub(crate) fn stop(&self) -> Result<(), String> {
+        self.pipeline
+            .set_state(gst::State::Null)
+            .map(|_| ())
+            .map_err(|err| format!("Could not stop playback: {err}"))?;
+
+        Ok(())
+    }
+
+    pub(crate) fn wait_until_finished(&self) -> Result<(), String> {
+        let bus = self.pipeline.bus().ok_or_else(|| "Player has no messag bus".to_owned())?;
+
+        for message in bus.iter_timed(gst::ClockTime::NONE) {
+            match message.view() {
+                gst::MessageView::Eos(..) => return Ok(()),
+                gst::MessageView::Error(error) => {
+                    return Err(format!("Playback failed: {}", error.error()));
+                }
+                _ => {}
+            }
+        }
+
+        Err("Message bus stopped before playback finished".to_owned())
+    }
 }
