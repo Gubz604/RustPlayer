@@ -1,12 +1,13 @@
 use std::eprintln;
 use std::process::ExitCode;
 use std::path::{Path, PathBuf};
+use std::sync::mpsc;
 
 use gstreamer as gst;
 
 mod player;
 
-use crate::player::Player;
+use crate::player::{Player, PlaybackCommand};
 
 fn main() -> ExitCode {
     let mut args = std::env::args_os();
@@ -47,9 +48,47 @@ fn main() -> ExitCode {
         }
     };
 
+    println!("Instructions:\nEnter 'pause' to pause playback\nEnter 'resume' to resume playback\nEnter 'quit' to stop playback");
+
+    let (sender, receiver) = mpsc::channel::<PlaybackCommand>();
+    std::thread::spawn(move || {
+        loop {
+            let mut line = String::new();
+
+            match std::io::stdin().read_line(&mut line) {
+                Ok(0) => break,
+                Ok(_) => {},
+                Err(error) => {
+                    eprintln!("Could not read input: {error}");
+                    break;
+                }
+            }
+
+            let command = match line.trim() {
+                "pause" => PlaybackCommand::Pause,
+                "resume" => PlaybackCommand::Resume,
+                "quit" => PlaybackCommand::Quit,
+                _ => {
+                    eprintln!("Commands: pause, resume, quit");
+                    continue;
+                }
+            };
+
+            let should_quit = matches!(&command, PlaybackCommand::Quit);
+
+            if sender.send(command).is_err() {
+                break;
+            }
+
+            if should_quit {
+                break;
+            }
+        }
+    });
+
     println!("Selected file: {}", path.display());
 
-    if let Err(err) = player.play_media() {
+    if let Err(err) = player.play_media(&receiver) {
         eprintln!("{err}");
         return ExitCode::FAILURE
     }

@@ -1,10 +1,17 @@
 use std::{path::Path};
+use std::sync::mpsc::{Receiver, TryRecvError};
 
 use gstreamer as gst;
 use gst::prelude::*;
 
 pub(crate) struct Player {
     pipeline: gst::Element,
+}
+
+pub(crate) enum PlaybackCommand {
+    Pause,
+    Resume,
+    Quit,
 }
 
 impl Player {
@@ -25,13 +32,13 @@ impl Player {
         })
     }
 
-    pub(crate) fn play_media(&self) -> Result<(), String> {
+    pub(crate) fn play_media(&self, commands: &Receiver<PlaybackCommand>) -> Result<(), String> {
         if let Err(error) = self.play() {
             let _ = self.stop();
             return Err(error);
         }
 
-        let playback_result = self.wait_until_finished();
+        let playback_result = self.run_until_finished(commands);
         let cleanup_result = self.stop();
 
         playback_result.and(cleanup_result)
@@ -41,42 +48,44 @@ impl Player {
         self.pipeline
             .set_state(gst::State::Playing)
             .map(|_| ())
-            .map_err(|err| format!("Could not start playback: {err}"))?;
-
-        Ok(())
+            .map_err(|err| format!("Could not start playback: {err}"))
     }
 
     pub(crate) fn stop(&self) -> Result<(), String> {
         self.pipeline
             .set_state(gst::State::Null)
             .map(|_| ())
-            .map_err(|err| format!("Could not stop playback: {err}"))?;
-
-        Ok(())
+            .map_err(|err| format!("Could not stop playback: {err}"))
     }
 
     pub(crate) fn pause(&self) -> Result<(), String> {
         self.pipeline
             .set_state(gst::State::Paused)
             .map(|_| ())
-            .map_err(|err| format!("Could not pause playback: {err}"))?;
-
-        Ok(())
+            .map_err(|err| format!("Could not pause playback: {err}"))
     }
 
-    pub(crate) fn wait_until_finished(&self) -> Result<(), String> {
+    pub(crate) fn run_until_finished(&self, commands: &Receiver<PlaybackCommand>) -> Result<(), String> {
         let bus = self.pipeline.bus().ok_or_else(|| "Player has no messag bus".to_owned())?;
 
-        for message in bus.iter_timed(gst::ClockTime::NONE) {
-            match message.view() {
-                gst::MessageView::Eos(..) => return Ok(()),
-                gst::MessageView::Error(error) => {
-                    return Err(format!("Playback failed: {}", error.error()));
+        loop {
+            match commands.try_recv() {
+                Ok(PlaybackCommand::Pause) => self.pause()?,
+                Ok(PlaybackCommand::Resume) => self.play()?,
+                Ok(PlaybackCommand::Quit) => return Ok(()),
+                Err(TryRecvError::Empty) => {},
+                Err(TryRecvError::Disconnected) => return Ok(()),
+            }
+
+            if let Some(message) = bus.timed_pop(gst::ClockTime::from_mseconds(50)) {
+                match message.view() {
+                    gst::MessageView::Eos(..) => return Ok(()),
+                    gst::MessageView::Error(error) => {
+                        return Err(format!("Playback failed: {}", error.error()));
+                    }
+                    _ => {}
                 }
-                _ => {}
             }
         }
-
-        Err("Message bus stopped before playback finished".to_owned())
     }
 }
