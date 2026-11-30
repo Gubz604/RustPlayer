@@ -1,11 +1,11 @@
 use std::process::ExitCode;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 fn main() -> ExitCode {
     let mut args = std::env::args_os();
     
     if args.len() != 2 {
-        println!("Usage: rust_player <video_file>");
+        eprintln!("Usage: rust_player <video_file>");
         return ExitCode::FAILURE
     }
 
@@ -21,19 +21,49 @@ fn main() -> ExitCode {
         }
     };
 
-    match std::fs::metadata(&path) {
-        Ok(metadata) => {
-            if !metadata.is_file() {
-                eprintln!("The path is not a file");
-                return ExitCode::FAILURE
-            }
-        },
-        Err(error) => {
-            eprintln!("Cannot access '{}': {error}", path.display());
-            return ExitCode::FAILURE
-        }
+    if let Err(err) = validate_media_path(&path) {
+        eprintln!("{err}");
+        return ExitCode::FAILURE
     }
 
     println!("Selected file: {}", path.display());
     ExitCode::SUCCESS
+}
+
+fn validate_media_path(path: &Path) -> Result<(), String> {
+    let metadata = std::fs::metadata(path)
+        .map_err(|err| format!("Cannot access '{}': {err}", path.display()))?;
+
+    if !metadata.is_file() {
+        return Err("The path is not a file".to_owned());
+    }
+
+    Ok(())
+}
+
+#[cfg(test)] 
+mod tests {
+    use super::validate_media_path;
+    use std::path::Path;
+
+    #[test]
+    fn rejects_a_directory() {
+        let result = validate_media_path(Path::new("."));
+
+        assert!(result.is_err());
+    }
+
+    #[test]
+    fn accepts_existing_file() {
+        let result = validate_media_path(Path::new("Cargo.toml"));
+
+        assert!(result.is_ok());
+    }
+
+    #[test]
+    fn rejects_missing_path() {
+        let result = validate_media_path(Path::new("does_not_exist.file"));
+
+        assert!(result.is_err());
+    }
 }
