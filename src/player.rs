@@ -8,10 +8,12 @@ pub(crate) struct Player {
     pipeline: gst::Element,
 }
 
+#[derive(Debug, PartialEq)]
 pub(crate) enum PlaybackCommand {
     Pause,
     Resume,
     Quit,
+    Volume(u8),
 }
 
 impl Player {
@@ -66,13 +68,16 @@ impl Player {
     }
 
     pub(crate) fn run_until_finished(&self, commands: &Receiver<PlaybackCommand>) -> Result<(), String> {
-        let bus = self.pipeline.bus().ok_or_else(|| "Player has no messag bus".to_owned())?;
+        let bus = self.pipeline.bus().ok_or_else(|| "Player has no message bus".to_owned())?;
 
         loop {
             match commands.try_recv() {
                 Ok(PlaybackCommand::Pause) => self.pause()?,
                 Ok(PlaybackCommand::Resume) => self.play()?,
                 Ok(PlaybackCommand::Quit) => return Ok(()),
+                Ok(PlaybackCommand::Volume(percent)) => {
+                    self.set_volume(percent)?;
+                }
                 Err(TryRecvError::Empty) => {},
                 Err(TryRecvError::Disconnected) => return Ok(()),
             }
@@ -87,5 +92,16 @@ impl Player {
                 }
             }
         }
+    }
+
+    pub(crate) fn set_volume(&self, percent: u8) -> Result<(), String> {
+        if percent > 100 {
+            return Err("Volume must be a whole number between 0 and 100".to_owned());
+        }
+
+        let volume = f64::from(percent) / 100.0;
+        self.pipeline.set_property("volume", volume);
+
+        Ok(())
     }
 }
